@@ -1,3 +1,4 @@
+//! Maximum flow in a directed graph.
 #![allow(dead_code)]
 use crate::internal_queue::SimpleQueue;
 use crate::internal_type_traits::Integral;
@@ -8,6 +9,11 @@ impl<Cap> MfGraph<Cap>
 where
     Cap: Integral,
 {
+    /// Creates a graph with vertices `0..n` and no edges.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(n)$
     pub fn new(n: usize) -> MfGraph<Cap> {
         MfGraph {
             _n: n,
@@ -16,6 +22,16 @@ where
         }
     }
 
+    /// Adds a directed edge from `from` to `to` with capacity `cap` and zero flow.
+    /// Returns its zero-based index. Parallel edges and self-loops are allowed.
+    ///
+    /// # Panics
+    ///
+    /// Panics if either endpoint is out of bounds or `cap` is negative.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(1)$ amortized
     pub fn add_edge(&mut self, from: usize, to: usize, cap: Cap) -> usize {
         assert!(from < self._n);
         assert!(to < self._n);
@@ -34,11 +50,16 @@ where
     }
 }
 
+/// A snapshot of an edge in an [`MfGraph`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edge<Cap: Integral> {
+    /// The vertex the edge starts at.
     pub from: usize,
+    /// The vertex the edge ends at.
     pub to: usize,
+    /// The capacity, including any flow already sent.
     pub cap: Cap,
+    /// The current flow along the edge.
     pub flow: Cap,
 }
 
@@ -46,6 +67,15 @@ impl<Cap> MfGraph<Cap>
 where
     Cap: Integral,
 {
+    /// Returns the edge with index `i` as assigned by [`add_edge`](Self::add_edge).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `i` is out of bounds.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(1)$
     pub fn get_edge(&self, i: usize) -> Edge<Cap> {
         let m = self.pos.len();
         assert!(i < m);
@@ -58,10 +88,42 @@ where
             flow: _re.cap,
         }
     }
+    /// Returns all edges in insertion order.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(m)$ where $m$ is the number of edges.
     pub fn edges(&self) -> Vec<Edge<Cap>> {
         let m = self.pos.len();
         (0..m).map(|i| self.get_edge(i)).collect()
     }
+    /// Sets the capacity and flow of edge `i` without changing any other edge.
+    ///
+    /// The caller must ensure flow conservation at intermediate vertices
+    /// before resuming the flow computation.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use ac_library::MfGraph;
+    ///
+    /// let mut graph = MfGraph::new(2);
+    /// let i = graph.add_edge(0, 1, 2);
+    /// assert_eq!(graph.flow(0, 1), 2);
+    ///
+    /// // Increase the capacity while keeping the existing flow.
+    /// graph.change_edge(i, 5, graph.get_edge(i).flow);
+    /// assert_eq!(graph.flow(0, 1), 3);
+    /// assert_eq!(graph.get_edge(i).flow, 5);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if `i` is out of bounds or `0 <= new_flow <= new_cap` does not hold.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(1)$
     pub fn change_edge(&mut self, i: usize, new_cap: Cap, new_flow: Cap) {
         let m = self.pos.len();
         assert!(i < m);
@@ -75,13 +137,35 @@ where
         _re.cap = new_flow;
     }
 
-    /// `s != t` must hold, otherwise it panics.
+    /// Sends as much additional flow as possible from `s` to `t` and returns
+    /// the amount sent by this call.
+    ///
+    /// Equivalent to [`flow_with_capacity`](Self::flow_with_capacity) with
+    /// the largest value of `Cap` as the limit.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `s` or `t` is out of bounds, or if they are equal.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(n + n^2 m)$ for $n$ vertices and $m$ edges.
     pub fn flow(&mut self, s: usize, t: usize) -> Cap {
         self.flow_with_capacity(s, t, Cap::max_value())
     }
-    /// # Parameters
-    /// * `s != t` must hold, otherwise it panics.
-    /// * `flow_limit >= 0`
+    /// Sends up to `flow_limit` more units of flow from `s` to `t` and
+    /// returns the amount sent by this call.
+    ///
+    /// If the limit is reached, another augmenting path may still exist.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `s` or `t` is out of bounds, if they are equal, or if
+    /// `flow_limit` is negative.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(n + n^2 m)$ for $n$ vertices and $m$ edges.
     pub fn flow_with_capacity(&mut self, s: usize, t: usize, flow_limit: Cap) -> Cap {
         let n_ = self._n;
         assert!(s < n_);
@@ -126,6 +210,19 @@ where
         flow
     }
 
+    /// Returns a vector whose entry at `v` is true if and only if `v` is
+    /// reachable from `s` in the current residual graph.
+    ///
+    /// For a maximum flow from `s` to `t`, the reachable vertices form the
+    /// source side of a minimum cut.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `s` is out of bounds.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(n + m)$ for $n$ vertices and $m$ edges.
     pub fn min_cut(&self, s: usize) -> Vec<bool> {
         let mut visited = vec![false; self._n];
         let mut que = SimpleQueue::default();
@@ -207,6 +304,30 @@ where
     }
 }
 
+/// A directed graph with nonnegative integer capacities.
+///
+/// [`flow`](Self::flow) and [`flow_with_capacity`](Self::flow_with_capacity)
+/// update the flows reported by [`get_edge`](Self::get_edge) and [`edges`](Self::edges).
+/// Repeated calls with the same source and sink continue from the current flow.
+///
+/// # Example
+///
+/// ```
+/// use ac_library::MfGraph;
+///
+/// let mut graph = MfGraph::<i64>::new(3);
+/// graph.add_edge(0, 1, 3);
+/// graph.add_edge(1, 2, 2);
+///
+/// // The limit stops the first call while the sink is still reachable.
+/// assert_eq!(graph.flow_with_capacity(0, 2, 1), 1);
+/// assert!(graph.min_cut(0)[2]);
+///
+/// // One more unit saturates the edge from 1 to 2.
+/// assert_eq!(graph.flow(0, 2), 1);
+/// assert_eq!(graph.min_cut(0), vec![true, true, false]);
+/// assert_eq!(graph.flow(0, 2), 0);
+/// ```
 #[derive(Clone, Debug, Default)]
 pub struct MfGraph<Cap> {
     _n: usize,
