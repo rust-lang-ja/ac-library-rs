@@ -1,14 +1,47 @@
+//! Minimum-cost flow in a directed graph.
+
 use crate::internal_type_traits::Integral;
 
+/// An edge of a [`MinCostFlowGraph`] and its current flow.
 #[derive(Clone, Debug)]
 pub struct MinCostFlowEdge<T> {
+    /// The vertex the edge starts at.
     pub from: usize,
+    /// The vertex the edge ends at.
     pub to: usize,
+    /// The original capacity.
     pub cap: T,
+    /// The amount of flow sent along the edge.
     pub flow: T,
+    /// The cost per unit of flow.
     pub cost: T,
 }
 
+/// A directed graph with capacities and nonnegative costs on its edges.
+///
+/// Add all edges before calling either [`flow`](Self::flow) or
+/// [`slope`](Self::slope). Call only one of them, once per graph.
+/// Both update the flows returned by [`get_edge`](Self::get_edge) and
+/// [`edges`](Self::edges).
+///
+/// Use a signed integer type `T` large enough for the capacities, flow,
+/// total cost and intermediate costs. The maximum value of `T` is reserved
+/// for unreachable distances.
+///
+/// # Example
+///
+/// ```
+/// use ac_library::MinCostFlowGraph;
+///
+/// let mut graph = MinCostFlowGraph::<i64>::new(3);
+/// graph.add_edge(0, 1, 2, 1);
+/// graph.add_edge(1, 2, 2, 2);
+/// let direct = graph.add_edge(0, 2, 3, 5);
+///
+/// // Two units go via vertex 1 at a cost of 3 each. One goes directly.
+/// assert_eq!(graph.flow(0, 2, 3), (3, 11));
+/// assert_eq!(graph.get_edge(direct).flow, 1);
+/// ```
 #[derive(Clone, Debug)]
 pub struct MinCostFlowGraph<T> {
     pos: Vec<(usize, usize)>,
@@ -19,6 +52,11 @@ impl<T> MinCostFlowGraph<T>
 where
     T: Integral + std::ops::Neg<Output = T>,
 {
+    /// Creates a graph with vertices `0..n` and no edges.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(n)$
     pub fn new(n: usize) -> Self {
         Self {
             pos: vec![],
@@ -26,6 +64,15 @@ where
         }
     }
 
+    /// Returns the edge with index `i` as assigned by [`add_edge`](Self::add_edge).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `i` is out of bounds.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(1)$
     pub fn get_edge(&self, i: usize) -> MinCostFlowEdge<T> {
         assert!(i < self.pos.len());
         let e = &self.g[self.pos[i].0][self.pos[i].1];
@@ -39,6 +86,11 @@ where
         }
     }
 
+    /// Returns all edges in insertion order.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(m)$ where $m$ is the number of edges.
     pub fn edges(&self) -> Vec<MinCostFlowEdge<T>> {
         let m = self.pos.len();
         let mut result = vec![];
@@ -48,6 +100,17 @@ where
         result
     }
 
+    /// Adds a directed edge from `from` to `to` with capacity `cap` and cost
+    /// `cost` per unit of flow. Returns its zero-based index.
+    ///
+    /// # Panics
+    ///
+    /// Panics if either endpoint is out of bounds, the endpoints are equal,
+    /// or `cap` or `cost` is negative.
+    ///
+    /// # Complexity
+    ///
+    /// - $O(1)$ amortized
     pub fn add_edge(&mut self, from: usize, to: usize, cap: T, cost: T) -> usize {
         assert!(from < self.g.len());
         assert!(to < self.g.len());
@@ -71,11 +134,54 @@ where
         self.pos.len() - 1
     }
 
-    /// Returns (maximum flow, cost)
+    /// Sends as much flow as possible from `source` to `sink`, up to
+    /// `flow_limit`. Returns the amount sent and its minimum total cost.
+    ///
+    /// Equivalent to taking the last pair returned by [`slope`](Self::slope),
+    /// with the same constraints and complexity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `source` or `sink` is out of bounds, or if they are equal.
     pub fn flow(&mut self, source: usize, sink: usize, flow_limit: T) -> (T, T) {
         self.slope(source, sink, flow_limit).pop().unwrap()
     }
 
+    /// Returns the breakpoints of the minimum cost as a function of the
+    /// flow sent from `source` to `sink`.
+    ///
+    /// Each pair is `(flow, total_cost)`. The list starts at `(0, 0)` and
+    /// ends at the result of [`flow`](Self::flow) for the same input.
+    /// Between consecutive pairs the cost per additional unit is constant.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use ac_library::MinCostFlowGraph;
+    ///
+    /// let mut graph = MinCostFlowGraph::new(3);
+    /// graph.add_edge(0, 1, 1, 1);
+    /// graph.add_edge(1, 2, 1, 1);
+    /// graph.add_edge(0, 2, 2, 2);
+    /// graph.add_edge(0, 2, 1, 5);
+    ///
+    /// // The first three units cost 2 each, so both paths form one segment.
+    /// assert_eq!(graph.slope(0, 2, 5), vec![(0, 0), (3, 6), (4, 11)]);
+    /// ```
+    ///
+    /// # Constraints
+    ///
+    /// - `flow_limit` must be nonnegative.
+    /// - Neither `flow` nor `slope` has been called on this graph.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `source` or `sink` is out of bounds, or if they are equal.
+    ///
+    /// # Complexity
+    ///
+    /// - $O((F + 1)(n + m \log(m + 1)))$ where $F$ is the flow sent,
+    ///   $n$ is the number of vertices and $m$ is the number of edges.
     pub fn slope(&mut self, source: usize, sink: usize, flow_limit: T) -> Vec<(T, T)> {
         let n = self.g.len();
         assert!(source < n);
